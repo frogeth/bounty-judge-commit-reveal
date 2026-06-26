@@ -1,5 +1,8 @@
 # Privacy-Preserving AI Bounty Judge — Commit-Reveal
 
+**Live deployment:** [`BountyJudge` on Ritual Chain](./DEPLOYMENTS.md) at `0x3c51D61F657fa04CF8AB420130c21B6DdC426eFb` (tx `0xf023f1310fc0c0fe400f3d1d8493b6c79e7a725fb50bfd4f838f3fd59d5f02a1`).
+
+
 A Solidity bounty system that prevents answer-copying by hiding submissions
 behind a commit-reveal scheme. Answers only become visible after the submission
 window closes, so participants cannot read each other's work and ship an
