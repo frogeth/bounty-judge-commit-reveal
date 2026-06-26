@@ -80,7 +80,10 @@ The transitions are gated as follows:
 
 ---
 
-## Advanced Track sketch: Ritual TEE-backed hidden submissions
+## Advanced Track (implemented): Ritual TEE-backed hidden submissions
+
+Implemented in `contracts/BountyJudgeHidden.sol` with full test coverage in
+`test/BountyJudgeHidden.t.sol`.
 
 The commit-reveal scheme above leaks the answer at reveal time — anyone can
 read it on-chain once revealed. The Advanced Track keeps answers **encrypted
@@ -145,3 +148,49 @@ That's it. There is no on-chain reveal step where losers' answers leak.
 In exchange you get: losers' answers stay private forever, copycats can't read
 anything mid-bounty, and the judge is a deterministic attested program rather
 than a trusted human-controlled oracle.
+
+### On-chain attestation verification (as implemented)
+
+The contract treats "the enclave" as a secp256k1 keypair whose address is
+registered at bounty creation (`enclaveAttestationSigner`). The enclave signs
+two distinct messages with EIP-191 prefixing:
+
+```
+judgeMessage  = keccak256(abi.encode("JUDGE",    chainId, contract, bountyId, keccak256(llmInput)))
+finalizeMsg   = keccak256(abi.encode("FINALIZE", chainId, contract, bountyId, winnerIndex, judgmentDigest))
+```
+
+Both messages bind:
+
+- `chainId` and `contract` — prevents cross-chain and cross-deployment replay.
+- `bountyId` — prevents reuse on another bounty.
+- A constant domain tag (`"JUDGE"` / `"FINALIZE"`) — prevents using a judging
+  signature as a finalization signature.
+- `keccak256(llmInput)` and `winnerIndex` — binds the off-chain LLM payload
+  and the choice; tampering with either invalidates the signature.
+
+The contract verifies with `ecrecover`, rejects high-`s` signatures (malleability)
+and rejects any signature length ≠ 65 bytes. Tests cover wrong signer, tampered
+`llmInput`, tampered `winnerIndex`, cross-bounty replay, missing prior judging,
+and malformed signatures.
+
+### Test plan summary
+
+| Test | What it covers |
+|---|---|
+| `test_HappyPath_BatchJudging_AliceWins` | Full lifecycle with 3 encrypted submissions, one batched LLM judgment, winner pays out. |
+| `test_Revert_EmptyCiphertext` | Empty submission is rejected. |
+| `test_Revert_DoubleSubmit` | One submission per address. |
+| `test_Revert_SubmitAfterDeadline` | Submission window enforced. |
+| `test_Revert_CreateMissingEnclaveKeys` | Both enclave keys are mandatory at creation. |
+| `test_Revert_CreateBadDeadlines` | Deadlines must be strictly ordered and in the future. |
+| `test_Revert_JudgeWithWrongSigner` | Only the registered attestation key can authorize judging. |
+| `test_Revert_JudgeWithTamperedInput` | Mutating `llmInput` invalidates the signature. |
+| `test_Revert_JudgeCrossBountyReplay` | A signature for bounty A cannot be used on bounty B. |
+| `test_Revert_FinalizeWithoutJudge` | Cannot finalize before `judgeAll` runs. |
+| `test_Revert_FinalizeWithBadAttestation` | Finalize signature is independently verified. |
+| `test_Revert_FinalizeWithTamperedWinnerIndex` | Flipping the index invalidates the signature. |
+| `test_Revert_FinalizeWithInvalidIndex` | Index must point to a real submission. |
+| `test_Revert_JudgeAfterDeadline` | Judging window enforced. |
+| `test_Revert_MalformedSig` | Non-65-byte signatures rejected. |
+| `test_MessageHash_Helpers_MatchOnchainCheck` | Public `judgeMessageHash` / `finalizeMessageHash` helpers produce the exact bytes the on-chain check uses. |

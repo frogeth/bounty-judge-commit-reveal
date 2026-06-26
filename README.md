@@ -5,9 +5,12 @@ behind a commit-reveal scheme. Answers only become visible after the submission
 window closes, so participants cannot read each other's work and ship an
 "improved" copy.
 
-This repository covers the **Required Track** (commit-reveal on any EVM chain)
-and ships an architecture note for the **Advanced Track** (Ritual TEE-backed
-hidden submissions) in `docs/`.
+This repository covers **both tracks**:
+
+- **Required Track** — `contracts/BountyJudge.sol`: commit-reveal flow.
+- **Advanced Track** — `contracts/BountyJudgeHidden.sol`: encrypted submissions
+  judged inside a Ritual TEE enclave, with an enclave-signed attestation
+  verified on-chain via `ecrecover`. Losers' answers never become public.
 
 ---
 
@@ -143,13 +146,48 @@ incentives honest without pretending the model is infallible.
 
 ---
 
+## Advanced Track: `BountyJudgeHidden.sol`
+
+Implemented, not just designed. Lifecycle:
+
+```
+ createHiddenBounty ──► Submission ──► Judging ──► Finalized ──► claim
+ (registers enclave   (encrypted    (signed       (signed
+  encryption pubkey +  ciphertexts   judgeAll +    finalizeWinner
+  attestation signer)  on-chain)     llmInput      with winnerIndex
+                                     digest)       + judgmentDigest)
+```
+
+Key differences from the Required Track:
+
+- **No reveal step.** Participants submit ciphertext encrypted to a TEE-bound
+  pubkey. The plaintext never appears on-chain.
+- **Attestation-gated judging.** `judgeAll` and `finalizeWinner` each require
+  a secp256k1 signature from the enclave attestation key (registered at
+  bounty creation). The contract verifies via `ecrecover` and rejects:
+  - signatures from the wrong key,
+  - tampered `llmInput` (digest mismatch),
+  - tampered `winnerIndex` (signature is over the index too),
+  - cross-bounty replay (signature is over `bountyId` + `address(this)` + `chainid`),
+  - malformed (non-65-byte) or malleable (high-s) signatures.
+- **Loser answers stay hidden forever.** Only the LLM running inside the TEE
+  ever decrypts; the on-chain ciphertexts are useless without the enclave's
+  private key, which never leaves the TEE.
+
+See `docs/architecture.md` for the full design (where plaintext lives,
+batch-judging rationale, trust assumptions).
+
 ## Layout
 
 ```
-contracts/BountyJudge.sol     # commit-reveal bounty contract (Required Track)
-test/BountyJudge.t.sol        # Foundry tests covering reveal cases
-script/Deploy.s.sol           # deployment script
-docs/architecture.md          # architecture note + Advanced Track design
+contracts/
+  BountyJudge.sol             # Required Track: commit-reveal
+  BountyJudgeHidden.sol       # Advanced Track: TEE-backed hidden submissions
+test/
+  BountyJudge.t.sol           # 13 tests covering commit-reveal edge cases
+  BountyJudgeHidden.t.sol     # 16 tests covering encrypted flow + attestation
+script/Deploy.s.sol           # deployment script (Required Track)
+docs/architecture.md          # threat model + Advanced Track design
 foundry.toml                  # Foundry config
 ```
 
@@ -157,9 +195,18 @@ foundry.toml                  # Foundry config
 
 ```bash
 # from the project root
-forge install foundry-rs/forge-std --no-commit
+forge install foundry-rs/forge-std --shallow
 forge build
 forge test -vvv
+```
+
+Expected: **29 tests pass** (13 commit-reveal + 16 hidden-bounty).
+
+Run only one suite:
+
+```bash
+forge test --match-contract BountyJudgeTest -vv
+forge test --match-contract BountyJudgeHiddenTest -vv
 ```
 
 ## Deploy
